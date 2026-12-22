@@ -6,6 +6,8 @@
 
 [What it does](#what-it-does) · [Get started](#get-started) · [Commands](#commands) · [How it works](#how-it-works)
 
+**English** · [简体中文](README.zh-CN.md)
+
 </div>
 
 `diego` answers practical reverse-engineering questions on 64-bit ELF, Mach-O, and PE binaries—what functions exist, who calls what, what structs and strings a package uses, what changed between two releases, and what a specific routine looks like as C pseudocode—without waiting half an hour for Ghidra to auto-analyze the entire executable. Target files are memory-mapped read-only and left untouched on disk.
