@@ -1,3 +1,4 @@
+use diego::anchors::{AnchorOptions, build_anchor_sheet};
 use diego::{
     Arch, BinaryFormat, BinaryImage, CallGraph, CodeRef, CodeRefKind, DisasmSyntax, FunctionIndex,
     IndexKind, IndexMode, NameOrigin, VtableKind, XrefKind, XrefQuery, build_ghidra_enrichment,
@@ -516,6 +517,67 @@ fn go_rtti_and_strings_recovery() {
         "expected inline register-loaded string literal in TargetRoutine, got {:?}",
         scoped_strings
     );
+
+    // Anchor sheet: binary identity + symbols, types, fields, literals in the join shape.
+    let sheet = build_anchor_sheet(
+        &img,
+        &idx,
+        &AnchorOptions {
+            min_len: 6,
+            strings: true,
+            ..Default::default()
+        },
+    )
+    .expect("anchor sheet");
+    assert_eq!(sheet.schema, "diego.anchors/1");
+    assert_eq!(sheet.binary.sha256.len(), 64);
+    assert_eq!(sheet.binary.sha16, sheet.binary.sha256[..16]);
+    assert!(
+        sheet
+            .anchors
+            .iter()
+            .any(|a| a.kind == "symbol" && a.anchor == "main.TargetRoutine" && a.va.is_some()),
+        "expected TargetRoutine symbol anchor"
+    );
+    assert!(
+        sheet
+            .anchors
+            .iter()
+            .any(|a| a.kind == "type" && a.anchor.ends_with("EndpointConfig")),
+        "expected EndpointConfig type anchor"
+    );
+    assert!(
+        sheet.anchors.iter().any(|a| {
+            a.kind == "field"
+                && a.anchor == "HostPort"
+                && a.owner
+                    .as_deref()
+                    .is_some_and(|o| o.ends_with("EndpointConfig"))
+        }),
+        "expected HostPort field anchor with EndpointConfig owner"
+    );
+    assert!(
+        sheet.anchors.iter().any(|a| a.kind == "literal"),
+        "expected whole-binary literal anchors"
+    );
+    let scoped = build_anchor_sheet(
+        &img,
+        &idx,
+        &AnchorOptions {
+            functions: vec!["main.TargetRoutine".into()],
+            min_len: 6,
+            strings: true,
+            ..Default::default()
+        },
+    )
+    .expect("scoped anchor sheet");
+    assert!(scoped
+        .anchors
+        .iter()
+        .any(|a| a.kind == "literal"
+            && a.anchor == "ENDPOINT_TAG_V1_8831"
+            && a.function.as_deref() == Some("main.TargetRoutine")));
+    assert!(scoped.anchors.iter().all(|a| a.kind == "symbol" || a.kind == "literal"));
 }
 
 #[test]

@@ -68,6 +68,7 @@ diego decompile ~/go/bin/app 'example.com/app/internal/config.Load'
 | `diego diff <old> <new>` | 找出两个版本间新增、删除和修改的函数；加 `--decompile-modified` 直接读新的 C 代码。 |
 | `diego decompile <bin> <fn...>` | 反编译具名函数、`0x<va>` 地址或正则匹配（`-e`），用 `-d <depth>` 展开被调用方，`-j <workers>` 并行。 |
 | `diego seed-gpr <bin> [dir]` | 围绕函数选择器（`-f <fn>`）或包正则（`-m <regex>`）预置 `.gpr` 项目，`-d <depth>` 邻域展开，供 Ghidra GUI 或 `rea` 使用。 |
+| `diego anchors <bin>` | 输出文档交叉引用锚点表（`schema: diego.anchors/1`，JSON）：二进制 sha256/sha16、符号、Go 类型/字段、vtable、分发表键与字符串字面量，带 VA/函数/来源信息；`-f <fn>` + `-d <depth>` 限定到函数/被调邻域。 |
 
 在去符号二进制里找到某个请求名或错误消息背后的处理函数，再看它调用什么：
 

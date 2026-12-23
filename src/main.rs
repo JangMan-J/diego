@@ -1,5 +1,6 @@
 use anyhow::{Result, bail};
 use clap::{Parser, Subcommand};
+use diego::anchors::{AnchorOptions, build_anchor_sheet};
 use diego::ghidra::{GhidraJobOptions, run_ghidra_job};
 use diego::xref::resolve_xrefs_for_strings;
 use diego::{
@@ -28,7 +29,8 @@ Examples:
   diego dispatch ./app -m '^cmd/'
   diego disasm ./app 'internal/config.Load'
   diego diff ./app-v1 ./app-v2 --decompile-modified
-  diego decompile ./app 'internal/config.Load'";
+  diego decompile ./app 'internal/config.Load'
+  diego anchors ./app -f 'main.TargetRoutine' -d 1";
 
 #[derive(Parser)]
 #[command(
@@ -290,6 +292,36 @@ enum Commands {
         /// Emit machine-readable JSON
         #[arg(long)]
         json: bool,
+    },
+    /// Emit a doc cross-reference anchor sheet (symbols, types, fields, vtables, dispatch keys, literals)
+    Anchors {
+        /// Path to target binary
+        #[arg(value_name = "BINARY")]
+        binary: PathBuf,
+        /// Restrict to matching function(s) or 0x<va> selectors and their callee neighborhood
+        #[arg(short = 'f', long = "function", value_name = "FUNCTION")]
+        functions: Vec<String>,
+        /// Interpret --function selectors as regular expressions
+        #[arg(short = 'e', long)]
+        regex: bool,
+        /// Expand selected functions along callees up to DEPTH hops
+        #[arg(short = 'd', long, default_value_t = 0)]
+        depth: usize,
+        /// Minimum literal byte length
+        #[arg(long, default_value_t = 4)]
+        min_len: usize,
+        /// Stop after N anchors (0 = no limit)
+        #[arg(short = 'n', long, default_value_t = 0)]
+        limit: usize,
+        /// Omit string literal anchors
+        #[arg(long)]
+        no_strings: bool,
+        /// Function table source (`auto`, `go`, or `eh-frame`)
+        #[arg(long, value_enum, default_value_t = IndexMode::Auto)]
+        mode: IndexMode,
+        /// Select architecture slice for Universal Mach-O binaries
+        #[arg(long, value_enum)]
+        arch: Option<Arch>,
     },
     /// Disassemble function(s) natively in milliseconds with callee, GOT, vtable, and string annotations
     Disasm {
@@ -1073,6 +1105,36 @@ fn main() -> Result<()> {
                     }
                 }
             }
+        }
+        Commands::Anchors {
+            binary,
+            functions,
+            regex,
+            depth,
+            min_len,
+            limit,
+            no_strings,
+            mode,
+            arch,
+        } => {
+            let img = BinaryImage::open(&binary, arch)?;
+            let idx = FunctionIndex::load(&img, mode)?;
+            if !functions.is_empty() && idx.select(&functions, regex, 0)?.is_empty() {
+                bail!("no functions matched selectors");
+            }
+            let sheet = build_anchor_sheet(
+                &img,
+                &idx,
+                &AnchorOptions {
+                    functions,
+                    regex,
+                    depth,
+                    min_len,
+                    limit,
+                    strings: !no_strings,
+                },
+            )?;
+            println!("{}", serde_json::to_string_pretty(&sheet)?);
         }
         Commands::Disasm {
             binary,

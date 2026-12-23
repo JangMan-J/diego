@@ -1,3 +1,4 @@
+pub mod anchors;
 pub mod callgraph;
 pub mod diff;
 pub mod disasm;

@@ -33,6 +33,7 @@ Run `diego` first on unencrypted 64-bit `x86_64` and `arm64` ELF, Mach-O, and PE
 | Extract UTF-8 literals (binary-wide or `-f <fn>`, with `-x` xrefs) | `diego strings <bin> -f <fn> -x` |
 | Read annotated native `x86_64` / `arm64` assembly (callees, `.got`, vtables, strings) | `diego disasm <bin> <fn>` |
 | Compare two releases while ignoring layout/address shifts | `diego diff <old> <new> [-m '<regex>']` |
+| Export binary anchors for doc cross-reference (`diego.anchors/1` JSON) | `diego anchors <bin> [-f '<fn>' -d 1]` |
 
 ## 3. Targeted Ghidra Decompilation & Feeding `rea` CLI
 

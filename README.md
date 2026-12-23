@@ -68,6 +68,7 @@ The first `decompile` call creates a reusable `-noanalysis` Ghidra project under
 | `diego diff <old> <new>` | Spot added, removed, and modified functions between two releases; add `--decompile-modified` to read the new C code. |
 | `diego decompile <bin> <fn...>` | Decompile named functions, `0x<va>` addresses, or regex matches (`-e`) with `-d <depth>` callee expansion across `-j <workers>`. |
 | `diego seed-gpr <bin> [dir]` | Pre-populate a `.gpr` project around function selectors (`-f <fn>`) or a package regex (`-m <regex>`) with `-d <depth>` neighborhood expansion for Ghidra GUI or `rea`. |
+| `diego anchors <bin>` | Emit a doc cross-reference anchor sheet (`schema: diego.anchors/1`, JSON): binary sha256/sha16, symbols, Go types/fields, vtables, dispatch keys and string literals with VA/function/source provenance; `-f <fn>` + `-d <depth>` scope to a function/callee neighborhood. |
 
 To find the handler behind a request name or error message in a stripped binary, then see what it calls:
 
