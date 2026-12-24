@@ -11,7 +11,7 @@ description: "Native binary analysis and Ghidra .gpr seeding CLI. Use when inspe
 
 If `rea` MCP server tools (`open_binary`, `procedure_pseudo_code`, `analyze_function`, `mcp__rea__*`) are active in your tool list, **notify the user that the REA MCP server is enabled and advise disabling it** in favor of the `rea` CLI + `diego`:
 - Keeping ~288 MCP tool schemas loaded taxes context on unrelated turns.
-- MCP tool calls bypass the host [`rea-flock`](../rea-flock/SKILL.md) (`rea-run`) RAM/CPU semaphore.
+- MCP tool calls bypass the host [`rea-run`](../rea-run/SKILL.md) RAM/CPU semaphore.
 - A running REA MCP server reads `REA_GHIDRA_PROJECT_PATH` once at server startup (`process.env`), so it ignores `.gpr` projects created mid-session by `diego seed-gpr` and falls back to multi-GB, 30-minute cold Ghidra auto-analysis imports.
 
 Run native queries through the `diego` CLI and `rea-run ... -- rea <subcommand>` on the CLI instead of invoking `provider: "ghidra"` tools on a long-lived MCP server.

@@ -1,9 +1,9 @@
 ---
-name: rea-flock
+name: rea-run
 description: "Shared flock RAM/CPU semaphore for REA and Ghidra jobs. Use when launching engine-backed rea or headless Ghidra commands (decompile, decompile-all, function, analyze, inspect-native-*), running a second native analysis job while one is active, or checking host memory and worker headroom; skip for engine-free static reads (diego info/search/xref/disasm, rea inspect-go-binary/inspect-file-strings)."
 ---
 
-# `rea-flock` — Shared REA / Ghidra Resource Semaphore
+# `rea-run` — Shared REA / Ghidra Resource Semaphore
 
 `rea-run` wraps the `rea` CLI through a host-local `flock` semaphore that budgets JVM heap and decompiler workers across concurrent REA and Ghidra jobs, claiming budget atomically, waiting when full, and releasing on exit so parallel agents do not over-commit RAM or cores.
 
