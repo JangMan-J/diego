@@ -5,7 +5,7 @@
 use crate::image::BinaryImage;
 use crate::{
     Arch, BinaryFormat, CallGraph, FunctionIndex, IndexKind, NameOrigin, VtableKind,
-    detect_dispatch, extract_rtti, extract_strings, extract_vtables,
+    detect_dispatch, extract_rtti, extract_strings, extract_vtables, isa,
 };
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
@@ -50,11 +50,15 @@ pub struct AnchorRecord {
     pub kind: String,
     /// How the anchor was recovered (`symbol`, `metadata`, `rtti`, `string`, `data_table`, ...).
     pub origin: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub va: Option<String>,
     /// Owning/referencing function when known (symbol name, dispatch handler, scoped literal owner).
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub function: Option<String>,
     /// Owning type for fields, vtable class otherwise null.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub owner: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
 }
 
@@ -125,6 +129,158 @@ fn record(
         owner,
         source,
     }
+}
+
+#[inline]
+fn is_printable(b: u8) -> bool {
+    (0x20..=0x7e).contains(&b)
+}
+
+fn token_cont(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'_' | b'$' | b'@' | b'.' | b'-' | b'/' | b':' | b'[' | b']')
+}
+
+fn token_starts(bytes: &[u8], i: usize) -> bool {
+    let b = bytes[i];
+    if b.is_ascii_alphanumeric() || matches!(b, b'_' | b'$' | b'@') {
+        return true;
+    }
+    if b == b'-' && i + 1 < bytes.len() {
+        let n = bytes[i + 1];
+        return n.is_ascii_alphanumeric() || n == b'-' || n == b'[';
+    }
+    false
+}
+
+/// Classify an anchor-shaped token; `None` drops narrative words and junk.
+fn token_kind(s: &str) -> Option<&'static str> {
+    let b = s.as_bytes();
+    if b.is_empty() || s.len() > 128 {
+        return None;
+    }
+    if s.starts_with('-') {
+        if s.starts_with("---") || s.len() > 64 {
+            return None;
+        }
+        let rest = s.trim_start_matches('-');
+        if rest.is_empty() {
+            return None;
+        }
+        if rest.starts_with('[') {
+            return rest.starts_with("[no-]").then_some("flag");
+        }
+        if rest.bytes().next().is_some_and(|c| c.is_ascii_lowercase()) {
+            return Some("flag");
+        }
+        if rest.bytes().all(|c| c.is_ascii_digit()) {
+            return Some("code");
+        }
+        return None;
+    }
+    if s.contains("://") {
+        return None;
+    }
+    if s.bytes().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'_')
+        && (s.len() >= 4 || s.contains('_'))
+    {
+        return Some("env");
+    }
+    if s.contains('.') || s.contains('/') || s.contains(':') {
+        let segs: Vec<&str> = s.split(|c| c == '.' || c == '/' || c == ':').collect();
+        if segs.len() >= 2 && segs.iter().all(|seg| !seg.is_empty()) {
+            return Some("dotted");
+        }
+    }
+    if s.contains('-') && s.bytes().any(|c| c.is_ascii_digit()) {
+        return Some("hyphen");
+    }
+    if s.contains('_') {
+        return Some("snake");
+    }
+    if s.bytes().skip(1).any(|c| c.is_ascii_uppercase()) {
+        return Some("camel");
+    }
+    if b[0].is_ascii_uppercase() && b[1..].iter().all(|c| c.is_ascii_lowercase()) && s.len() >= 4 {
+        return Some("title");
+    }
+    if s.bytes().all(|c| c.is_ascii_lowercase()) && s.len() >= 4 {
+        return Some("lower");
+    }
+    None
+}
+
+/// Anchor-shaped tokens in a byte run, with their byte offsets in the run.
+fn scan_tokens(bytes: &[u8], min_len: usize) -> Vec<(String, usize)> {
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if !token_starts(bytes, i) {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        i += 1;
+        let flag = bytes[start] == b'-';
+        while i < bytes.len() && token_cont(bytes[i]) {
+            // Glued flag runs (`--setting-sources--add-dir--brief`) start a new anchor at `--`.
+            if flag && i >= start + 2 && bytes[i] == b'-' && i + 1 < bytes.len() && bytes[i + 1] == b'-' {
+                break;
+            }
+            i += 1;
+        }
+        let mut end = i;
+        while end > start
+            && matches!(bytes[end - 1], b'.' | b',' | b':' | b';' | b'/' | b'-' | b']' | b')' | b'>')
+        {
+            end -= 1;
+        }
+        if end - start < min_len {
+            continue;
+        }
+        let Ok(s) = std::str::from_utf8(&bytes[start..end]) else {
+            continue;
+        };
+        if !s.bytes().any(|c| c.is_ascii_alphabetic()) {
+            continue;
+        }
+        if token_kind(s).is_some() {
+            out.push((s.to_string(), start));
+        }
+    }
+    out
+}
+
+/// Printable string prefix at `va` (NUL/control delimited), plus its byte length.
+fn printable_at(img: &BinaryImage, va: u64, max_len: usize) -> Option<(Vec<u8>, u64)> {
+    let bytes = img.slice_at_va(va, max_len)?;
+    let end = bytes.iter().position(|&b| !is_printable(b)).unwrap_or(bytes.len());
+    let trimmed_end = bytes[..end]
+        .iter()
+        .rposition(|&b| b != b' ')
+        .map(|i| i + 1)
+        .unwrap_or(0);
+    (trimmed_end > 0).then(|| (bytes[..trimmed_end].to_vec(), va))
+}
+
+/// Literals referenced by one function's direct data loads (C/Rust/NUL-delimited strings).
+fn scoped_function_literals(
+    img: &BinaryImage,
+    f: &crate::FunctionEntry,
+    min_len: usize,
+) -> Vec<(String, u64)> {
+    let mut out = Vec::new();
+    if let Some(code) = img.slice_at_va(f.start_va, f.size().min(1 << 20) as usize) {
+        isa::visit_code_refs(img, f.start_va, code, |r| {
+            if matches!(r.kind, isa::CodeRefKind::AddrLoad)
+                && let Some((bytes, base_va)) = printable_at(img, r.target_va, 512)
+            {
+                for (tok, off) in scan_tokens(&bytes, min_len) {
+                    out.push((tok, base_va + off as u64));
+                }
+            }
+        });
+    }
+    out
 }
 
 pub fn build_anchor_sheet(
@@ -311,10 +467,21 @@ pub fn build_anchor_sheet(
         }
     }
 
-    // 5. String literals.
+    // 5. String literal tokens: anchor-shaped identifiers/flags/env names scanned from data
+    // sections (whole binary) or referenced strings (function scope).
     if options.strings {
-        let extracted: Vec<(String, u64, Option<String>)> = if scoped {
-            let mut out = Vec::new();
+        let mut add_token = |tok: String, va: u64, function: Option<&str>| {
+            insert(record(
+                tok,
+                "literal",
+                "string",
+                Some(va),
+                function.map(str::to_string),
+                None,
+                None,
+            ));
+        };
+        if scoped {
             for &i in &selected {
                 let f = &idx.functions[i];
                 for s in extract_strings(
@@ -324,24 +491,35 @@ pub fn build_anchor_sheet(
                     options.min_len,
                     0,
                 ) {
-                    out.push((s.value, s.va, Some(f.name.clone())));
+                    for (tok, off) in scan_tokens(s.value.as_bytes(), options.min_len) {
+                        add_token(tok, s.va + off as u64, Some(&f.name));
+                    }
+                }
+                for (tok, va) in scoped_function_literals(img, f, options.min_len) {
+                    add_token(tok, va, Some(&f.name));
                 }
             }
-            out
         } else {
-            extract_strings(img, idx, None, options.min_len, 0)
-                .into_iter()
-                .map(|s| (s.value, s.va, None))
-                .collect()
-        };
-        for (value, va, function) in extracted {
-            if value.is_empty()
-                || value.trim().is_empty()
-                || value.chars().any(char::is_control)
-            {
-                continue;
+            for s in extract_strings(img, idx, None, options.min_len, 0) {
+                for (tok, off) in scan_tokens(s.value.as_bytes(), options.min_len) {
+                    add_token(tok, s.va + off as u64, None);
+                }
             }
-            insert(record(value, "literal", "string", Some(va), function, None, None));
+            let mut tokens: Vec<(String, u64)> = Vec::new();
+            for dr in img.data_ranges() {
+                if dr.size < options.min_len {
+                    continue;
+                }
+                let Some(bytes) = img.range_bytes(dr) else {
+                    continue;
+                };
+                for (tok, off) in scan_tokens(bytes, options.min_len) {
+                    tokens.push((tok, dr.vaddr + off as u64));
+                }
+            }
+            for (tok, va) in tokens {
+                add_token(tok, va, None);
+            }
         }
     }
 
